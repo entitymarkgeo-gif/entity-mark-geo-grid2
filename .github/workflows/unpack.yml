@@ -1,0 +1,72 @@
+name: Unpack project-bundle.md
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Unpack bundle
+        run: |
+          python3 - <<'EOF'
+          import os, re
+          from pathlib import Path
+
+          bundle_path = Path("project-bundle.md")
+          text = bundle_path.read_text(encoding="utf-8")
+
+          excluded_prefixes = (".env.local", "node_modules/", ".next/", ".vercel/")
+          excluded_sql = {
+              "supabase/schema.sql",
+              "supabase/credits.sql",
+              "supabase/trigger.sql",
+          }
+
+          pattern = re.compile(
+              r"(?m)^(?:###+|##+|\*\*|FILE:\s*)?\s*`?([A-Za-z0-9_.\-/]+\.[A-Za-z0-9_]+)`?\s*\n+```[a-zA-Z0-9_-]*\n(.*?)\n```",
+              re.DOTALL,
+          )
+
+          matches = pattern.findall(text)
+          written = 0
+
+          for raw_path, content in matches:
+              rel = raw_path.strip().lstrip("./")
+              if rel.startswith(excluded_prefixes) or rel in excluded_sql:
+                  continue
+              if "/" not in rel and rel not in {
+                  "package.json",
+                  "tsconfig.json",
+                  "next.config.mjs",
+                  ".gitignore",
+                  ".env.example",
+                  "README.md",
+              }:
+                  continue
+              out = Path(rel)
+              out.parent.mkdir(parents=True, exist_ok=True)
+              out.write_text(content.rstrip() + "\n", encoding="utf-8")
+              written += 1
+
+          print(f"Unpacked files: {written}")
+          EOF
+
+      - name: Commit unpacked files
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git reset -- .env.local node_modules .next .vercel supabase/schema.sql supabase/credits.sql supabase/trigger.sql 2>/dev/null || true
+          if git diff --staged --quiet; then
+            echo "No changes to commit"
+          else
+            git commit -m "Unpack project-bundle.md"
+            git push
+          fi
